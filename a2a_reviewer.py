@@ -94,10 +94,15 @@ class AccuracyReviewerAgent:
             combined_score = round((0.65 * ans_score) + (0.35 * q_score), 4)
 
             llm_verdict = self._llm_check_question(q, candidate_texts)
-            is_supported = (
-                llm_verdict["supported"]
-                if llm_verdict is not None
-                else (bool(cited_text) and ans_score >= SUPPORT_THRESHOLD and combined_score >= SUPPORT_THRESHOLD)
+            deterministic_support = (
+                bool(cited_text)
+                and ans_score >= SUPPORT_THRESHOLD
+                and combined_score >= SUPPORT_THRESHOLD
+            )
+            # An LLM may add a rejection signal, but it cannot override missing
+            # source evidence or the deterministic grounding checks.
+            is_supported = deterministic_support and (
+                llm_verdict is None or llm_verdict.get("supported") is True
             )
 
             if is_supported:
@@ -184,17 +189,28 @@ class AccuracyReviewerAgent:
         llm_revision: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Rewrite an unsupported question so it is strictly grounded in RAG chunks."""
-        if isinstance(llm_revision, dict) and "question" in llm_revision and "options" in llm_revision:
+        # Never trust an LLM revision merely because it returned valid-looking JSON.
+        # Require a real source citation, four options, a valid answer key, and a
+        # grounding score that passes the same threshold used by this reviewer.
+        if isinstance(llm_revision, dict):
             revised = dict(llm_revision)
-            revised["id"] = qid
-            revised["review_status"] = "REVISED"
-            cid = revised.get("citation_chunk_id", chunks[0].chunk_id if chunks else "")
+            options = revised.get("options")
+            answer_key = revised.get("correct_answer")
+            cid = revised.get("citation_chunk_id", "")
             chunk_text = rag_index.get_chunk_map().get(cid, {}).get("text", "")
-            ans_key = revised.get("correct_answer", "A")
-            ans_text = revised.get("options", {}).get(ans_key, "")
-            revised["grounding_score"] = compute_grounding_overlap(ans_text, [chunk_text])
-            revised["revised_from"] = original_q.get("question", "")
-            return revised
+            valid_shape = (
+                isinstance(revised.get("question"), str) and bool(revised["question"].strip())
+                and isinstance(options, dict) and all(k in options and isinstance(options[k], str) for k in ("A", "B", "C", "D"))
+                and answer_key in ("A", "B", "C", "D")
+                and bool(chunk_text)
+            )
+            score = compute_grounding_overlap(options.get(answer_key, ""), [chunk_text]) if valid_shape else 0.0
+            if valid_shape and score >= SUPPORT_THRESHOLD:
+                revised.update({
+                    "id": qid, "citation_chunk_id": cid, "review_status": "REVISED",
+                    "grounding_score": score, "revised_from": original_q.get("question", ""),
+                })
+                return revised
 
         if not chunks:
             return {

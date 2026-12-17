@@ -218,10 +218,27 @@ class QuizCreatorAgent:
             ),
         )
         if llm_result and isinstance(llm_result.get("questions"), list):
-            return {
-                "mode": "llm",
-                "questions": llm_result["questions"][:num_questions],
-            }
+            valid_questions = []
+            chunk_ids = {c.chunk_id for c in rag_index.chunks}
+            for question in llm_result["questions"]:
+                if not isinstance(question, dict):
+                    continue
+                options = question.get("options")
+                answer = question.get("correct_answer")
+                if (
+                    isinstance(question.get("question"), str)
+                    and question["question"].strip()
+                    and isinstance(options, dict)
+                    and all(isinstance(options.get(k), str) and options[k].strip() for k in ("A", "B", "C", "D"))
+                    and answer in ("A", "B", "C", "D")
+                    and question.get("citation_chunk_id") in chunk_ids
+                ):
+                    question["id"] = f"Q{len(valid_questions) + 1}"
+                    valid_questions.append(question)
+                if len(valid_questions) >= num_questions:
+                    break
+            if len(valid_questions) == num_questions:
+                return {"mode": "llm", "questions": valid_questions}
 
         return self._local_create_quiz(
             study_notes, rag_index, num_questions, simulate_unsupported_draft
@@ -259,59 +276,60 @@ class QuizCreatorAgent:
             else num_questions
         )
 
-        distractor_pool = [
-            "It permanently deletes the uploaded course notes before processing.",
-            "It replaces all retrieved evidence with random internet guesses.",
-            "It skips human review and publishes unverified drafts automatically.",
-            "It disables retrieval and relies solely on ungrounded memorization.",
-        ]
+        # Use topic-aware incorrect alternatives. Other course facts are not used
+        # as distractors because they may also be true statements.
+        option_keys = ["A", "B", "C", "D"]
 
         for i in range(min(target_grounded, len(bullets))):
             item = bullets[i]
             fact = item["point"].strip()
             heading = item["heading"].strip()
-            # Retrieve top chunk via RAG to verify citation.
             rag_hits = rag_index.retrieve(fact, top_k=1)
             cited_id = rag_hits[0]["chunk_id"] if rag_hits else item["chunk_id"]
+            correct_text = fact if len(fact) <= 180 else fact[:177].rstrip() + "..."
 
-            short_fact = fact if len(fact) <= 150 else fact[:147].rstrip() + "..."
-            options = {
-                "A": short_fact,
-                "B": distractor_pool[i % len(distractor_pool)],
-                "C": distractor_pool[(i + 1) % len(distractor_pool)],
-                "D": distractor_pool[(i + 2) % len(distractor_pool)],
-            }
-            questions.append(
-                {
-                    "id": f"Q{i + 1}",
-                    "question": f"According to the course material on '{heading}', which statement is accurate?",
-                    "options": options,
-                    "correct_answer": "A",
-                    "explanation": f"Directly supported by {cited_id}: {short_fact}",
-                    "citation_chunk_id": cited_id,
-                }
-            )
+            distractors = [
+                f"The material states that this concept is unrelated to {heading}.",
+                f"The material describes {heading} as being carried out without the stated concept.",
+                f"The material gives the opposite explanation for {heading}.",
+            ]
 
-        # Pad if fewer bullets than requested
+            correct_position = i % 4
+            values = distractors[:3]
+            values.insert(correct_position, correct_text)
+            options = dict(zip(option_keys, values))
+            correct_key = option_keys[correct_position]
+            questions.append({
+                "id": f"Q{i + 1}",
+                "question": f"According to the course material on '{heading}', which statement is accurate?",
+                "options": options,
+                "correct_answer": correct_key,
+                "explanation": f"Directly supported by {cited_id}: {correct_text}",
+                "citation_chunk_id": cited_id,
+            })
+
+        # Pad to the requested count by cycling through available source facts.
         while len(questions) < target_grounded and bullets:
             item = bullets[len(questions) % len(bullets)]
             q_num = len(questions) + 1
-            short_fact = item["point"][:145]
-            questions.append(
-                {
-                    "id": f"Q{q_num}",
-                    "question": f"Which key takeaway from '{item['heading']}' is stated in the notes?",
-                    "options": {
-                        "A": short_fact,
-                        "B": distractor_pool[0],
-                        "C": distractor_pool[1],
-                        "D": distractor_pool[2],
-                    },
-                    "correct_answer": "A",
-                    "explanation": f"Supported by {item['chunk_id']}.",
-                    "citation_chunk_id": item["chunk_id"],
-                }
-            )
+            correct_text = item["point"].strip()[:180]
+            distractors = [
+                f"The material states that this concept is unrelated to {item['heading']}.",
+                f"The material describes {item['heading']} as being carried out without the stated concept.",
+                f"The material gives the opposite explanation for {item['heading']}.",
+            ]
+            correct_position = (q_num - 1) % 4
+            values = distractors[:]
+            values.insert(correct_position, correct_text)
+            options = dict(zip(option_keys, values))
+            questions.append({
+                "id": f"Q{q_num}",
+                "question": f"Which key takeaway from '{item['heading']}' is stated in the notes?",
+                "options": options,
+                "correct_answer": option_keys[correct_position],
+                "explanation": f"Supported by {item['chunk_id']}.",
+                "citation_chunk_id": item["chunk_id"],
+            })
 
         # Include one deliberate ungrounded draft question when enabled so the
         # Accuracy Reviewer visibly flags and revises it during demos/tests.

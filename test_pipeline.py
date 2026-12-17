@@ -166,6 +166,7 @@ def test_full_pipeline_teacher_approval_gate_and_storage(tmp_path, monkeypatch):
         f"/api/jobs/{job_id}/approve",
         json={
             "teacher_name": "Prof. Rao",
+            "teacher_token": main_api.TEACHER_APPROVAL_TOKEN,
             "decision": "approve",
             "teacher_notes": "All citations checked.",
         },
@@ -179,3 +180,51 @@ def test_full_pipeline_teacher_approval_gate_and_storage(tmp_path, monkeypatch):
     # 4. Finalize endpoint now succeeds
     fin_resp = api_client.post(f"/api/jobs/{job_id}/finalize")
     assert fin_resp.status_code == 200
+
+
+def test_teacher_passcode_and_repeat_decision_are_enforced(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_api, "JOBS_DIR", tmp_path / "jobs")
+    monkeypatch.setattr(main_api, "APPROVED_DIR", tmp_path / "approved")
+    main_api.JOBS_DIR.mkdir()
+    main_api.APPROVED_DIR.mkdir()
+    monkeypatch.setattr(main_api, "A2A_REVIEWER_URL", "http://127.0.0.1:8001")
+    a2a_client = TestClient(a2a_app)
+
+    class MockHttpxClient:
+        def __init__(self, *args, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def get(self, url): return a2a_client.get("/" + url.split(":8001/", 1)[1])
+        def post(self, url, json=None): return a2a_client.post("/" + url.split(":8001/", 1)[1], json=json)
+
+    monkeypatch.setattr(main_api.httpx, "Client", MockHttpxClient)
+    client = TestClient(main_api.app)
+    response = client.post("/api/generate-text", json={"filename":"test.txt", "content":SAMPLE_TEXT, "num_questions":3, "simulate_unsupported_draft":False})
+    job_id = response.json()["job_id"]
+    bad = client.post(f"/api/jobs/{job_id}/approve", json={"teacher_name":"Teacher", "teacher_token":"wrong", "decision":"approve"})
+    assert bad.status_code == 401
+    good = client.post(f"/api/jobs/{job_id}/approve", json={"teacher_name":"Teacher", "teacher_token":main_api.TEACHER_APPROVAL_TOKEN, "decision":"approve"})
+    assert good.status_code == 200
+    repeat = client.post(f"/api/jobs/{job_id}/approve", json={"teacher_name":"Teacher", "teacher_token":main_api.TEACHER_APPROVAL_TOKEN, "decision":"reject"})
+    assert repeat.status_code == 409
+
+
+def test_text_input_validation():
+    client = TestClient(main_api.app)
+    empty = client.post("/api/generate-text", json={"filename":"x.txt", "content":"   "})
+    assert empty.status_code == 400
+    too_many = client.post("/api/generate-text", json={"filename":"x.txt", "content":SAMPLE_TEXT, "num_questions":99})
+    assert too_many.status_code == 422
+
+
+def test_local_quiz_varies_correct_answer_positions():
+    from agents import QuizCreatorAgent
+    chunks = chunk_text(SAMPLE_TEXT, source_name="sample.txt")
+    index = SimpleRAGIndex(chunks)
+    notes = main_api.content_analyst.analyze(index)
+    quiz = QuizCreatorAgent()._local_create_quiz(notes, index, 4, False)
+    answers = [q["correct_answer"] for q in quiz["questions"]]
+    assert len(set(answers)) > 1
+    for q in quiz["questions"]:
+        assert set(q["options"]) == {"A", "B", "C", "D"}
+        assert q["options"][q["correct_answer"]]

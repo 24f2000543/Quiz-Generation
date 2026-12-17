@@ -265,7 +265,8 @@ if job:
 
     if job["status"] == "PENDING_TEACHER_APPROVAL":
         with st.form("teacher_approval_form"):
-            teacher_name = st.text_input("Teacher Name", value="Prof. Sharma")
+            teacher_name = st.text_input("Teacher Name", value="")
+            teacher_token = st.text_input("Teacher Approval Passcode", type="password")
             edited_summary = st.text_area(
                 "Edit Study Notes Summary (optional)",
                 value=job["study_notes"].get("summary", ""),
@@ -285,6 +286,7 @@ if job:
                     f"{MAIN_API_URL}/api/jobs/{job['job_id']}/approve",
                     json={
                         "teacher_name": teacher_name,
+                        "teacher_token": teacher_token,
                         "decision": decision,
                         "teacher_notes": teacher_notes,
                         "edited_summary": edited_summary,

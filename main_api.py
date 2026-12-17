@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,7 +24,7 @@ from typing import Any
 import httpx
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from a2a_reviewer import AccuracyReviewerAgent
@@ -38,6 +39,8 @@ APPROVED_DIR = BASE_DIR / "approved_outputs"
 JOBS_DIR.mkdir(exist_ok=True)
 APPROVED_DIR.mkdir(exist_ok=True)
 
+TEACHER_APPROVAL_TOKEN = os.getenv("TEACHER_APPROVAL_TOKEN", "demo-teacher-123").strip()
+MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
 A2A_REVIEWER_URL = os.getenv("A2A_REVIEWER_URL", "http://127.0.0.1:8001").rstrip("/")
 N8N_INITIATE_WEBHOOK_URL = os.getenv("N8N_INITIATE_WEBHOOK_URL", "").strip()
 N8N_STORE_WEBHOOK_URL = os.getenv("N8N_STORE_WEBHOOK_URL", "").strip()
@@ -61,12 +64,21 @@ class GenerateTextRequest(BaseModel):
     simulate_unsupported_draft: bool = True
     triggered_by: str = "api_direct"
 
+    def validate_request(self):
+        if not self.content.strip():
+            raise HTTPException(status_code=400, detail="Course material cannot be empty.")
+        if len(self.content.encode("utf-8")) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Course material exceeds the 10 MB limit.")
+        if not 1 <= self.num_questions <= 15:
+            raise HTTPException(status_code=422, detail="num_questions must be between 1 and 15.")
+
 
 class TeacherDecisionRequest(BaseModel):
     teacher_name: str
     decision: str  # "approve" or "reject"
     teacher_notes: str = ""
     edited_summary: str | None = None
+    teacher_token: str
 
 
 def _now_iso() -> str:
@@ -304,10 +316,15 @@ async def generate_from_upload(
     triggered_by: str = Form("ui_upload"),
 ) -> dict[str, Any]:
     """Upload PDF/TXT/MD course material and run the full generation pipeline."""
-    raw_bytes = await file.read()
-    raw_text = extract_text_from_bytes(file.filename or "course.txt", raw_bytes)
+    filename = Path(file.filename or "course.txt").name
+    if Path(filename).suffix.lower() not in {".pdf", ".txt", ".md"}:
+        raise HTTPException(status_code=415, detail="Only PDF, TXT, and MD files are supported.")
+    raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Upload exceeds the 10 MB limit.")
+    raw_text = extract_text_from_bytes(filename, raw_bytes)
     return _run_generation_pipeline(
-        filename=file.filename or "course.txt",
+        filename=filename,
         raw_text=raw_text,
         topic_focus=topic_focus,
         num_questions=num_questions,
@@ -319,6 +336,7 @@ async def generate_from_upload(
 @app.post("/api/generate-text")
 def generate_from_text(req: GenerateTextRequest) -> dict[str, Any]:
     """JSON endpoint (ideal for n8n HTTP Request nodes) to trigger generation."""
+    req.validate_request()
     return _run_generation_pipeline(
         filename=req.filename,
         raw_text=req.content,
@@ -332,6 +350,7 @@ def generate_from_text(req: GenerateTextRequest) -> dict[str, Any]:
 @app.post("/api/n8n/initiate")
 def initiate_via_n8n(req: GenerateTextRequest) -> dict[str, Any]:
     """Initiate generation via n8n webhook if configured, else via local n8n-compatible flow."""
+    req.validate_request()
     if N8N_INITIATE_WEBHOOK_URL:
         try:
             with httpx.Client(timeout=30.0) as client:
@@ -393,7 +412,11 @@ def get_job(job_id: str) -> dict[str, Any]:
 @app.post("/api/jobs/{job_id}/approve")
 def decide_job(job_id: str, req: TeacherDecisionRequest) -> dict[str, Any]:
     """Teacher Approval Gate: approve (and store) or reject a pending generation job."""
+    if not TEACHER_APPROVAL_TOKEN or not secrets.compare_digest(req.teacher_token, TEACHER_APPROVAL_TOKEN):
+        raise HTTPException(status_code=401, detail="Invalid teacher approval passcode.")
     job = _load_job(job_id)
+    if job.get("status") != "PENDING_TEACHER_APPROVAL":
+        raise HTTPException(status_code=409, detail=f"Job is already {job.get('status')} and cannot be changed.")
     if not req.teacher_name.strip():
         raise HTTPException(status_code=400, detail="Teacher name is required.")
 

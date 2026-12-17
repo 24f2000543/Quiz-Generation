@@ -12,7 +12,10 @@
       "name": "1. Webhook - Initiate Generation",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 240]
+      "position": [
+        220,
+        240
+      ]
     },
     {
       "parameters": {
@@ -27,7 +30,10 @@
       "name": "2. Call Assistant Pipeline (RAG + A2A)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [480, 240]
+      "position": [
+        480,
+        240
+      ]
     },
     {
       "parameters": {
@@ -39,7 +45,10 @@
       "name": "3. Respond With Pending Draft",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [740, 240]
+      "position": [
+        740,
+        240
+      ]
     },
     {
       "parameters": {
@@ -52,7 +61,10 @@
       "name": "4. Webhook - Store Approved Output",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [220, 500]
+      "position": [
+        220,
+        500
+      ]
     },
     {
       "parameters": {
@@ -70,30 +82,25 @@
       "name": "5. Verify Teacher Approval Gate",
       "type": "n8n-nodes-base.if",
       "typeVersion": 1,
-      "position": [480, 500]
-    },
-    {
-      "parameters": {
-        "fileName": "={{ 'approved_outputs/n8n_' + $json.body.job_id + '.json' }}",
-        "dataPropertyName": "data"
-      },
-      "id": "node-write-file",
-      "name": "6. Write Approved Output to Storage",
-      "type": "n8n-nodes-base.writeBinaryFile",
-      "typeVersion": 1,
-      "position": [740, 440]
+      "position": [
+        480,
+        500
+      ]
     },
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ { \"stored\": true, \"job_id\": $json.body.job_id, \"approved_by\": $json.body.teacher_approval.teacher_name } }}",
+        "responseBody": "={{ { \"stored\": true, \"job_id\": $json.job_id, \"approved_by\": $json.teacher_name } }}",
         "options": {}
       },
       "id": "node-respond-stored",
-      "name": "7. Confirm Stored via n8n",
+      "name": "8. Confirm Stored via n8n",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [980, 440]
+      "position": [
+        1160,
+        440
+      ]
     },
     {
       "parameters": {
@@ -107,7 +114,37 @@
       "name": "8. Block Unapproved Output",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [740, 580]
+      "position": [
+        740,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $input.first().json.body;\nif (payload.status !== 'APPROVED_FINALIZED' || !payload.job_id || !payload.teacher_approval?.approved) {\n  throw new Error('Approved and finalized teacher output is required.');\n}\nconst content = JSON.stringify(payload, null, 2);\nreturn [{ json: { job_id: payload.job_id, teacher_name: payload.teacher_approval.teacher_name }, binary: { data: { data: Buffer.from(content).toString('base64'), mimeType: 'application/json', fileName: `n8n_${payload.job_id}.json` } } }];"
+      },
+      "id": "node-prepare-binary",
+      "name": "6. Prepare Approved JSON File",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "fileName": "={{ 'approved_outputs/n8n_' + $json.job_id + '.json' }}",
+        "dataPropertyName": "data"
+      },
+      "id": "node-write-file",
+      "name": "7. Write Approved Output to Storage",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [
+        920,
+        440
+      ]
     }
   ],
   "connections": {
@@ -148,7 +185,7 @@
       "main": [
         [
           {
-            "node": "6. Write Approved Output to Storage",
+            "node": "6. Prepare Approved JSON File",
             "type": "main",
             "index": 0
           }
@@ -167,6 +204,28 @@
         [
           {
             "node": "7. Confirm Stored via n8n",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Prepare Approved JSON File": {
+      "main": [
+        [
+          {
+            "node": "7. Write Approved Output to Storage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Write Approved Output to Storage": {
+      "main": [
+        [
+          {
+            "node": "8. Confirm Stored via n8n",
             "type": "main",
             "index": 0
           }

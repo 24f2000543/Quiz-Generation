@@ -22,6 +22,8 @@ python run_all.py
 - **Orchestrator API (Swagger):** http://127.0.0.1:8000/docs
 - **A2A Agent Card:** http://127.0.0.1:8001/.well-known/agent.json
 
+> **Teacher approval security:** The demo passcode defaults to `demo-teacher-123` when no environment variable is set. Set a unique `TEACHER_APPROVAL_TOKEN` in `.env` before sharing or deploying the app. This is a simple shared-passcode gate, not a full user-account system.
+
 > **No API key required!** By default, the system runs in **Local Extractive Mode** so everything works offline. To use an LLM (OpenAI / compatible), copy `.env.example` to `.env` and add `OPENAI_API_KEY`.
 
 ### 2. Optional: Connect Real n8n
