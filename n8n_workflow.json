@@ -1,0 +1,182 @@
+{
+  "name": "Study Material and Quiz Generator (n8n Orchestration)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "initiate-study-generation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-initiate",
+      "name": "1. Webhook - Initiate Generation",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 240]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/generate-text",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"filename\": $json.body.filename || \"course_material.txt\",\n  \"content\": $json.body.content,\n  \"topic_focus\": $json.body.topic_focus || \"\",\n  \"num_questions\": $json.body.num_questions || 5,\n  \"simulate_unsupported_draft\": true,\n  \"triggered_by\": \"n8n_webhook\"\n} }}",
+        "options": {}
+      },
+      "id": "node-http-generate",
+      "name": "2. Call Assistant Pipeline (RAG + A2A)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 240]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "node-respond-initiate",
+      "name": "3. Respond With Pending Draft",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [740, 240]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "store-approved-study-output",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-store",
+      "name": "4. Webhook - Store Approved Output",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 500]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.status }}",
+              "operation": "equals",
+              "value2": "APPROVED_FINALIZED"
+            }
+          ]
+        }
+      },
+      "id": "node-if-approved",
+      "name": "5. Verify Teacher Approval Gate",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [480, 500]
+    },
+    {
+      "parameters": {
+        "fileName": "={{ 'approved_outputs/n8n_' + $json.body.job_id + '.json' }}",
+        "dataPropertyName": "data"
+      },
+      "id": "node-write-file",
+      "name": "6. Write Approved Output to Storage",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [740, 440]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"stored\": true, \"job_id\": $json.body.job_id, \"approved_by\": $json.body.teacher_approval.teacher_name } }}",
+        "options": {}
+      },
+      "id": "node-respond-stored",
+      "name": "7. Confirm Stored via n8n",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [980, 440]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"stored\": false, \"error\": \"Rejected: Teacher approval is required before storing.\" } }}",
+        "options": {
+          "responseCode": 403
+        }
+      },
+      "id": "node-respond-blocked",
+      "name": "8. Block Unapproved Output",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [740, 580]
+    }
+  ],
+  "connections": {
+    "1. Webhook - Initiate Generation": {
+      "main": [
+        [
+          {
+            "node": "2. Call Assistant Pipeline (RAG + A2A)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Call Assistant Pipeline (RAG + A2A)": {
+      "main": [
+        [
+          {
+            "node": "3. Respond With Pending Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Webhook - Store Approved Output": {
+      "main": [
+        [
+          {
+            "node": "5. Verify Teacher Approval Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Verify Teacher Approval Gate": {
+      "main": [
+        [
+          {
+            "node": "6. Write Approved Output to Storage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "8. Block Unapproved Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Write Approved Output to Storage": {
+      "main": [
+        [
+          {
+            "node": "7. Confirm Stored via n8n",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1"
+}

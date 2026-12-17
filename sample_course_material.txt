@@ -1,0 +1,25 @@
+# Lecture 4: Retrieval-Augmented Generation (RAG) and Multi-Agent Systems
+
+## 1. What is Retrieval-Augmented Generation (RAG)?
+Retrieval-Augmented Generation (RAG) is an AI architecture that combines an information retrieval system with a generative language model. Instead of relying solely on static knowledge memorized during training, the model first retrieves relevant passages from an external knowledge base (such as course notes, PDFs, or textbooks) and uses those passages as grounding context when generating answers.
+
+## 2. Why RAG Reduces Hallucinations
+Large Language Models (LLMs) can hallucinate plausible-sounding but factually incorrect statements when asked about specialized or private course material. RAG mitigates hallucination by forcing the generator to cite verified source chunks. When an answer is grounded in retrieved text, teachers and students can trace every claim back to the exact paragraph in the uploaded document.
+
+## 3. Core Steps in a RAG Pipeline
+The standard RAG workflow consists of four steps:
+1. Document Ingestion: Load raw files such as PDF, TXT, or Markdown documents.
+2. Chunking: Split long documents into smaller overlapping text chunks (for example, 150 to 300 words per chunk) so each piece fits cleanly in context and preserves local meaning.
+3. Indexing & Retrieval: Convert chunks into numerical vectors (using TF-IDF or dense embeddings) and compute cosine similarity between the user query and each chunk to fetch the top-k most relevant passages.
+4. Grounded Generation: Pass the top-k retrieved chunks into the LLM prompt so the generated study notes and quiz answers stay strictly faithful to the source material.
+
+## 4. Multi-Agent Collaboration and A2A Protocol
+In a multi-agent system, complex tasks are divided among specialized agents:
+- Content Analyst extracts structured study notes, key definitions, and core concepts from retrieved chunks.
+- Quiz Creator drafts multiple-choice or short-answer questions based on the study notes and retrieved context.
+- Accuracy Reviewer audits the generated notes and quiz items against the retrieved evidence to catch unsupported claims or hallucinated questions and revises them.
+
+The Agent-to-Agent (A2A) protocol provides a standardized HTTP/JSON-RPC interface for agents to discover each other via an Agent Card (`/.well-known/agent.json`) and exchange tasks (`tasks/send`), enabling modular specialist agents to run as independent services.
+
+## 5. Human-in-the-Loop (Teacher Approval) and Workflow Automation
+Automated educational tools still require human oversight before students receive final materials. A Human-in-the-Loop (HITL) teacher approval gate ensures that generated notes and revised quizzes remain in a pending state until a teacher reviews and explicitly approves them. Workflow orchestrators like n8n can automate triggering the generation pipeline via webhooks and storing the approved final artifacts in databases or local storage.
